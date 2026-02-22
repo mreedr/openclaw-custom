@@ -180,6 +180,15 @@ export const OpenClawSchema = z
             includeMessages: z.boolean().optional(),
             includePrompt: z.boolean().optional(),
             includeSystem: z.boolean().optional(),
+            perSessionFile: z.boolean().optional(),
+          })
+          .strict()
+          .optional(),
+        reasoningTrace: z
+          .object({
+            enabled: z.boolean().optional(),
+            filePath: z.string().optional(),
+            includeText: z.boolean().optional(),
           })
           .strict()
           .optional(),

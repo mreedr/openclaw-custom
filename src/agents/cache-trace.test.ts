@@ -68,6 +68,29 @@ describe("createCacheTrace", () => {
     expect(event.system).toBe("");
   });
 
+  it("uses per-session file naming when enabled", () => {
+    const trace = createCacheTrace({
+      cfg: {
+        diagnostics: {
+          cacheTrace: {
+            enabled: true,
+            perSessionFile: true,
+          },
+        },
+      },
+      env: {
+        OPENCLAW_STATE_DIR: "/tmp/openclaw-test",
+      },
+      sessionId: "session/abc:123",
+      writer: {
+        filePath: "memory",
+        write: () => undefined,
+      },
+    });
+
+    expect(trace?.filePath).toBe("/tmp/openclaw-test/logs/session_abc_123-cache-trace.jsonl");
+  });
+
   it("respects env overrides for enablement", () => {
     const lines: string[] = [];
     const trace = createCacheTrace({

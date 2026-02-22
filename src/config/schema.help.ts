@@ -391,6 +391,14 @@ export const FIELD_HELP: Record<string, string> = {
     "Include full message payloads in trace output (default: true).",
   "diagnostics.cacheTrace.includePrompt": "Include prompt text in trace output (default: true).",
   "diagnostics.cacheTrace.includeSystem": "Include system prompt in trace output (default: true).",
+  "diagnostics.cacheTrace.perSessionFile":
+    "Write cache traces to per-session files like <sessionId>-cache-trace.jsonl (default: false).",
+  "diagnostics.reasoningTrace.enabled":
+    "Log streamed reasoning/thinking blocks for embedded agent runs (default: false).",
+  "diagnostics.reasoningTrace.filePath":
+    "JSONL output path for reasoning trace logs (default: $OPENCLAW_STATE_DIR/logs/reasoning-trace.jsonl).",
+  "diagnostics.reasoningTrace.includeText":
+    "Include raw reasoning text in trace output (default: true).",
   "tools.exec.applyPatch.enabled":
     "Experimental. Enables apply_patch for OpenAI models when allowed by tool policy.",
   "tools.exec.applyPatch.workspaceOnly":

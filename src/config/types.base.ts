@@ -173,6 +173,13 @@ export type DiagnosticsCacheTraceConfig = {
   includeMessages?: boolean;
   includePrompt?: boolean;
   includeSystem?: boolean;
+  perSessionFile?: boolean;
+};
+
+export type DiagnosticsReasoningTraceConfig = {
+  enabled?: boolean;
+  filePath?: string;
+  includeText?: boolean;
 };
 
 export type DiagnosticsConfig = {
@@ -181,6 +188,7 @@ export type DiagnosticsConfig = {
   flags?: string[];
   otel?: DiagnosticsOtelConfig;
   cacheTrace?: DiagnosticsCacheTraceConfig;
+  reasoningTrace?: DiagnosticsReasoningTraceConfig;
 };
 
 export type WebReconnectConfig = {

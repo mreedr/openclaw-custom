@@ -22,7 +22,6 @@ export type CacheTraceEvent = {
   seq: number;
   stage: CacheTraceStage;
   runId?: string;
-  sessionId?: string;
   sessionKey?: string;
   provider?: string;
   modelId?: string;
@@ -68,11 +67,16 @@ type CacheTraceConfig = {
   includeMessages: boolean;
   includePrompt: boolean;
   includeSystem: boolean;
+  perSessionFile: boolean;
 };
 
 type CacheTraceWriter = QueuedFileWriter;
 
 const writers = new Map<string, CacheTraceWriter>();
+
+function sanitizeSessionIdForFileName(value: string): string {
+  return value.replace(/[^a-zA-Z0-9._-]+/g, "_");
+}
 
 function resolveCacheTraceConfig(params: CacheTraceInit): CacheTraceConfig {
   const env = params.env ?? process.env;
@@ -80,7 +84,7 @@ function resolveCacheTraceConfig(params: CacheTraceInit): CacheTraceConfig {
   const envEnabled = parseBooleanValue(env.OPENCLAW_CACHE_TRACE);
   const enabled = envEnabled ?? config?.enabled ?? false;
   const fileOverride = config?.filePath?.trim() || env.OPENCLAW_CACHE_TRACE_FILE?.trim();
-  const filePath = fileOverride
+  const baseFilePath = fileOverride
     ? resolveUserPath(fileOverride)
     : path.join(resolveStateDir(env), "logs", "cache-trace.jsonl");
 
@@ -88,13 +92,24 @@ function resolveCacheTraceConfig(params: CacheTraceInit): CacheTraceConfig {
     parseBooleanValue(env.OPENCLAW_CACHE_TRACE_MESSAGES) ?? config?.includeMessages;
   const includePrompt = parseBooleanValue(env.OPENCLAW_CACHE_TRACE_PROMPT) ?? config?.includePrompt;
   const includeSystem = parseBooleanValue(env.OPENCLAW_CACHE_TRACE_SYSTEM) ?? config?.includeSystem;
+  const perSessionFile =
+    parseBooleanValue(env.OPENCLAW_CACHE_TRACE_PER_SESSION_FILE) ?? config?.perSessionFile;
+
+  const resolvedFilePath =
+    perSessionFile && params.sessionId
+      ? path.join(
+          path.dirname(baseFilePath),
+          `${sanitizeSessionIdForFileName(params.sessionId)}-${path.basename(baseFilePath)}`,
+        )
+      : baseFilePath;
 
   return {
     enabled,
-    filePath,
+    filePath: resolvedFilePath,
     includeMessages: includeMessages ?? true,
     includePrompt: includePrompt ?? true,
     includeSystem: includeSystem ?? true,
+    perSessionFile: perSessionFile ?? false,
   };
 }
 
@@ -174,7 +189,6 @@ export function createCacheTrace(params: CacheTraceInit): CacheTrace | null {
 
   const base: Omit<CacheTraceEvent, "ts" | "seq" | "stage"> = {
     runId: params.runId,
-    sessionId: params.sessionId,
     sessionKey: params.sessionKey,
     provider: params.provider,
     modelId: params.modelId,
