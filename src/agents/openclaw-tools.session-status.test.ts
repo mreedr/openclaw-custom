@@ -45,6 +45,7 @@ vi.mock("../agents/model-catalog.js", () => ({
       id: "claude-opus-4-5",
       name: "Opus",
       contextWindow: 200000,
+      reasoning: true,
     },
     {
       provider: "anthropic",
@@ -97,6 +98,22 @@ function getSessionStatusTool(agentSessionKey = "main") {
 }
 
 describe("session_status tool", () => {
+  it("reports effective default think level when no session override is set", async () => {
+    resetSessionStore({
+      main: {
+        sessionId: "s-default-think",
+        updatedAt: 10,
+      },
+    });
+
+    const tool = getSessionStatusTool();
+    const result = await tool.execute("call-default-think", {});
+    const details = result.details as { ok?: boolean; statusText?: string };
+
+    expect(details.ok).toBe(true);
+    expect(details.statusText).toContain("Think: low");
+  });
+
   it("returns a status card for the current session", async () => {
     resetSessionStore({
       main: {
@@ -113,6 +130,29 @@ describe("session_status tool", () => {
     expect(details.statusText).toContain("OpenClaw");
     expect(details.statusText).toContain("🧠 Model:");
     expect(details.statusText).not.toContain("OAuth/token status");
+  });
+
+  it("uses session-level think/verbose/reasoning/elevated settings in status output", async () => {
+    resetSessionStore({
+      main: {
+        sessionId: "s-levels",
+        updatedAt: 10,
+        thinkingLevel: "medium",
+        verboseLevel: "on",
+        reasoningLevel: "stream",
+        elevatedLevel: "ask",
+      },
+    });
+
+    const tool = getSessionStatusTool();
+    const result = await tool.execute("call-levels", {});
+    const details = result.details as { ok?: boolean; statusText?: string };
+
+    expect(details.ok).toBe(true);
+    expect(details.statusText).toContain("Think: medium");
+    expect(details.statusText).toContain("verbose");
+    expect(details.statusText).toContain("Reasoning: stream");
+    expect(details.statusText).toContain("elevated:ask");
   });
 
   it("errors for unknown session keys", async () => {

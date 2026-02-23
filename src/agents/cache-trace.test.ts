@@ -91,6 +91,53 @@ describe("createCacheTrace", () => {
     expect(trace?.filePath).toBe("/tmp/openclaw-test/logs/session_abc_123-cache-trace.jsonl");
   });
 
+  it("logs only selected options/model fields for stream context", () => {
+    const lines: string[] = [];
+    const trace = createCacheTrace({
+      cfg: {
+        diagnostics: {
+          cacheTrace: {
+            enabled: true,
+          },
+        },
+      },
+      env: {},
+      writer: {
+        filePath: "memory",
+        write: (line) => lines.push(line),
+      },
+    });
+
+    const wrapped = trace?.wrapStreamFn((() => ({})) as never);
+    void wrapped?.(
+      {
+        id: "m1",
+        provider: "p1",
+        api: "a1",
+        reasoning: true,
+        input: ["text"],
+        contextWindow: 1000,
+        maxTokens: 200,
+        cost: { input: 1, output: 2 },
+      } as never,
+      { messages: [] } as never,
+      {
+        reasoning: "medium",
+        apiKey: "secret",
+      } as never,
+    );
+
+    const event = JSON.parse(lines[0]?.trim() ?? "{}") as Record<string, unknown>;
+    expect(event.options).toEqual({ reasoning: "medium" });
+    expect(event.model).toEqual({
+      reasoning: true,
+      input: ["text"],
+      contextWindow: 1000,
+      maxTokens: 200,
+      cost: { input: 1, output: 2 },
+    });
+  });
+
   it("respects env overrides for enablement", () => {
     const lines: string[] = [];
     const trace = createCacheTrace({

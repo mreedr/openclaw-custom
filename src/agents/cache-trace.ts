@@ -18,15 +18,9 @@ export type CacheTraceStage =
   | "session:after";
 
 export type CacheTraceEvent = {
-  ts: string;
   seq: number;
   stage: CacheTraceStage;
   runId?: string;
-  sessionKey?: string;
-  provider?: string;
-  modelId?: string;
-  modelApi?: string | null;
-  workspaceDir?: string;
   prompt?: string;
   system?: unknown;
   options?: Record<string, unknown>;
@@ -35,7 +29,6 @@ export type CacheTraceEvent = {
   messageCount?: number;
   messageRoles?: Array<string | undefined>;
   messageFingerprints?: string[];
-  messagesDigest?: string;
   systemDigest?: string;
   note?: string;
   error?: string;
@@ -163,19 +156,53 @@ function digest(value: unknown): string {
   return crypto.createHash("sha256").update(serialized).digest("hex");
 }
 
+function selectTraceOptions(options: unknown): Record<string, unknown> {
+  const reasoning =
+    options && typeof options === "object"
+      ? (options as Record<string, unknown>).reasoning
+      : undefined;
+  return reasoning === undefined ? {} : { reasoning };
+}
+
+function selectTraceModel(model: unknown): Record<string, unknown> {
+  if (!model || typeof model !== "object") {
+    return {};
+  }
+  const record = model as Record<string, unknown>;
+  return {
+    reasoning: record.reasoning,
+    input: record.input,
+    contextWindow: record.contextWindow,
+    maxTokens: record.maxTokens,
+    cost: record.cost,
+  };
+}
+
 function summarizeMessages(messages: AgentMessage[]): {
   messageCount: number;
   messageRoles: Array<string | undefined>;
   messageFingerprints: string[];
-  messagesDigest: string;
 } {
   const messageFingerprints = messages.map((msg) => digest(msg));
   return {
     messageCount: messages.length,
     messageRoles: messages.map((msg) => (msg as { role?: string }).role),
     messageFingerprints,
-    messagesDigest: digest(messageFingerprints.join("|")),
   };
+}
+
+function sanitizeTraceMessage(message: AgentMessage): AgentMessage {
+  if (!message || typeof message !== "object") {
+    return message;
+  }
+  type TraceMessage = AgentMessage &
+    Partial<Record<"api" | "provider" | "model" | "usage", unknown>>;
+  const sanitized: TraceMessage = { ...message };
+  delete sanitized.api;
+  delete sanitized.provider;
+  delete sanitized.model;
+  delete sanitized.usage;
+  return sanitized;
 }
 
 export function createCacheTrace(params: CacheTraceInit): CacheTrace | null {
@@ -187,19 +214,13 @@ export function createCacheTrace(params: CacheTraceInit): CacheTrace | null {
   const writer = params.writer ?? getWriter(cfg.filePath);
   let seq = 0;
 
-  const base: Omit<CacheTraceEvent, "ts" | "seq" | "stage"> = {
+  const base: Omit<CacheTraceEvent, "seq" | "stage"> = {
     runId: params.runId,
-    sessionKey: params.sessionKey,
-    provider: params.provider,
-    modelId: params.modelId,
-    modelApi: params.modelApi,
-    workspaceDir: params.workspaceDir,
   };
 
   const recordStage: CacheTrace["recordStage"] = (stage, payload = {}) => {
     const event: CacheTraceEvent = {
       ...base,
-      ts: new Date().toISOString(),
       seq: (seq += 1),
       stage,
     };
@@ -208,7 +229,8 @@ export function createCacheTrace(params: CacheTraceInit): CacheTrace | null {
       event.prompt = payload.prompt;
     }
     if (payload.system !== undefined && cfg.includeSystem) {
-      event.system = payload.system;
+      const systemValue = stage === "session:loaded" ? "[System Prompt]" : payload.system;
+      event.system = systemValue;
       event.systemDigest = digest(payload.system);
     }
     if (payload.options) {
@@ -224,9 +246,8 @@ export function createCacheTrace(params: CacheTraceInit): CacheTrace | null {
       event.messageCount = summary.messageCount;
       event.messageRoles = summary.messageRoles;
       event.messageFingerprints = summary.messageFingerprints;
-      event.messagesDigest = summary.messagesDigest;
       if (cfg.includeMessages) {
-        event.messages = messages;
+        event.messages = messages.map((msg) => sanitizeTraceMessage(msg));
       }
     }
 
@@ -247,14 +268,10 @@ export function createCacheTrace(params: CacheTraceInit): CacheTrace | null {
   const wrapStreamFn: CacheTrace["wrapStreamFn"] = (streamFn) => {
     const wrapped: StreamFn = (model, context, options) => {
       recordStage("stream:context", {
-        model: {
-          id: model?.id,
-          provider: model?.provider,
-          api: model?.api,
-        },
+        model: selectTraceModel(model),
         system: (context as { system?: unknown }).system,
         messages: (context as { messages?: AgentMessage[] }).messages ?? [],
-        options: (options ?? {}) as Record<string, unknown>,
+        options: selectTraceOptions(options),
       });
       return streamFn(model, context, options);
     };

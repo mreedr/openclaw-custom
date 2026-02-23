@@ -2,6 +2,12 @@ import { Type } from "@sinclair/typebox";
 import { normalizeGroupActivation } from "../../auto-reply/group-activation.js";
 import { getFollowupQueueDepth, resolveQueueSettings } from "../../auto-reply/reply/queue.js";
 import { buildStatusMessage } from "../../auto-reply/status.js";
+import {
+  normalizeElevatedLevel,
+  normalizeReasoningLevel,
+  normalizeThinkLevel,
+  normalizeVerboseLevel,
+} from "../../auto-reply/thinking.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import { loadConfig } from "../../config/config.js";
 import {
@@ -32,6 +38,7 @@ import {
   modelKey,
   resolveDefaultModelForAgent,
   resolveModelRefFromString,
+  resolveThinkingDefault,
 } from "../model-selection.js";
 import type { AnyAgentTool } from "./common.js";
 import { readStringParam } from "./common.js";
@@ -296,6 +303,23 @@ export function createSessionStatusTool(opts?: {
 
       const agentDir = resolveAgentDir(cfg, agentId);
       const providerForCard = resolved.entry.providerOverride?.trim() || configured.provider;
+      const modelForCard = resolved.entry.modelOverride?.trim() || configured.model;
+      const sessionThinkLevel = normalizeThinkLevel(resolved.entry.thinkingLevel);
+      let effectiveThinkLevel = sessionThinkLevel;
+      if (!effectiveThinkLevel) {
+        let modelCatalog: Awaited<ReturnType<typeof loadModelCatalog>> | undefined;
+        try {
+          modelCatalog = await loadModelCatalog({ config: cfg });
+        } catch {
+          // Ignore catalog failures; resolveThinkingDefault will fall back to config defaults/off.
+        }
+        effectiveThinkLevel = resolveThinkingDefault({
+          cfg,
+          provider: providerForCard,
+          model: modelForCard,
+          catalog: modelCatalog,
+        });
+      }
       const usageProvider = resolveUsageProviderId(providerForCard);
       let usageLine: string | undefined;
       if (usageProvider) {
@@ -365,6 +389,10 @@ export function createSessionStatusTool(opts?: {
         sessionKey: resolved.key,
         sessionStorePath: storePath,
         groupActivation,
+        resolvedThink: effectiveThinkLevel,
+        resolvedVerbose: normalizeVerboseLevel(resolved.entry.verboseLevel),
+        resolvedReasoning: normalizeReasoningLevel(resolved.entry.reasoningLevel),
+        resolvedElevated: normalizeElevatedLevel(resolved.entry.elevatedLevel),
         modelAuth: resolveModelAuthLabel({
           provider: providerForCard,
           cfg,
