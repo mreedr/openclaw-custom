@@ -21,6 +21,7 @@ export type CacheTraceEvent = {
   seq: number;
   stage: CacheTraceStage;
   runId?: string;
+  sessionKey?: string;
   prompt?: string;
   system?: unknown;
   options?: Record<string, unknown>;
@@ -216,6 +217,7 @@ export function createCacheTrace(params: CacheTraceInit): CacheTrace | null {
 
   const base: Omit<CacheTraceEvent, "seq" | "stage"> = {
     runId: params.runId,
+    sessionKey: params.sessionKey,
   };
 
   const recordStage: CacheTrace["recordStage"] = (stage, payload = {}) => {

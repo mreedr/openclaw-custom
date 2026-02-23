@@ -25,6 +25,7 @@ describe("createCacheTrace", () => {
         },
       },
       env: {},
+      sessionKey: "slack:C123:thread:abc",
       writer: {
         filePath: "memory",
         write: (line) => lines.push(line),
@@ -40,6 +41,8 @@ describe("createCacheTrace", () => {
     });
 
     expect(lines.length).toBe(1);
+    const event = JSON.parse(lines[0]?.trim() ?? "{}") as Record<string, unknown>;
+    expect(event.sessionKey).toBe("slack:C123:thread:abc");
   });
 
   it("records empty prompt/system values when enabled", () => {
