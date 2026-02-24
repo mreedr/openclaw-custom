@@ -174,6 +174,8 @@ export type DiagnosticsCacheTraceConfig = {
   includePrompt?: boolean;
   includeSystem?: boolean;
   perSessionFile?: boolean;
+  monitoringMode?: boolean;
+  deltaOnly?: boolean;
 };
 
 export type DiagnosticsReasoningTraceConfig = {

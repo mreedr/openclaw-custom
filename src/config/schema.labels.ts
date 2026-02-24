@@ -50,6 +50,8 @@ export const FIELD_LABELS: Record<string, string> = {
   "diagnostics.cacheTrace.includePrompt": "Cache Trace Include Prompt",
   "diagnostics.cacheTrace.includeSystem": "Cache Trace Include System",
   "diagnostics.cacheTrace.perSessionFile": "Cache Trace Per Session File",
+  "diagnostics.cacheTrace.monitoringMode": "Cache Trace Monitoring Mode",
+  "diagnostics.cacheTrace.deltaOnly": "Cache Trace Delta Only",
   "diagnostics.reasoningTrace.enabled": "Reasoning Trace Enabled",
   "diagnostics.reasoningTrace.filePath": "Reasoning Trace File Path",
   "diagnostics.reasoningTrace.includeText": "Reasoning Trace Include Text",

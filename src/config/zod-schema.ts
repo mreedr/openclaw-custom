@@ -181,6 +181,8 @@ export const OpenClawSchema = z
             includePrompt: z.boolean().optional(),
             includeSystem: z.boolean().optional(),
             perSessionFile: z.boolean().optional(),
+            monitoringMode: z.boolean().optional(),
+            deltaOnly: z.boolean().optional(),
           })
           .strict()
           .optional(),

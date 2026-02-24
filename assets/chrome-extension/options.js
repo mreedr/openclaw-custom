@@ -1,3 +1,5 @@
+import { buildRelayAuthHeaders } from './background-utils.js'
+
 const DEFAULT_PORT = 18792
 
 function clampPort(value) {
@@ -11,12 +13,6 @@ function updateRelayUrl(port) {
   const el = document.getElementById('relay-url')
   if (!el) return
   el.textContent = `http://127.0.0.1:${port}/`
-}
-
-function relayHeaders(token) {
-  const t = String(token || '').trim()
-  if (!t) return {}
-  return { 'x-openclaw-relay-token': t }
 }
 
 function setStatus(kind, message) {
@@ -33,12 +29,21 @@ async function checkRelayReachable(port, token) {
     setStatus('error', 'Gateway token required. Save your gateway token to connect.')
     return
   }
+
+  let headers
+  try {
+    headers = await buildRelayAuthHeaders(port, trimmedToken)
+  } catch {
+    setStatus('error', 'Gateway token rejected. Check token and save again.')
+    return
+  }
+
   const ctrl = new AbortController()
   const t = setTimeout(() => ctrl.abort(), 1200)
   try {
     const res = await fetch(url, {
       method: 'GET',
-      headers: relayHeaders(trimmedToken),
+      headers,
       signal: ctrl.signal,
     })
     if (res.status === 401) {

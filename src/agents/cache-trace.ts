@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import type { AgentMessage, StreamFn } from "@mariozechner/pi-agent-core";
 import type { OpenClawConfig } from "../config/config.js";
@@ -28,8 +29,11 @@ export type CacheTraceEvent = {
   model?: Record<string, unknown>;
   messages?: AgentMessage[];
   messageCount?: number;
+  totalMessageCount?: number;
   messageRoles?: Array<string | undefined>;
   messageFingerprints?: string[];
+  deltaFromFingerprint?: string;
+  deltaReset?: boolean;
   systemDigest?: string;
   note?: string;
   error?: string;
@@ -62,11 +66,24 @@ type CacheTraceConfig = {
   includePrompt: boolean;
   includeSystem: boolean;
   perSessionFile: boolean;
+  monitoringMode: boolean;
+  deltaOnly: boolean;
 };
 
 type CacheTraceWriter = QueuedFileWriter;
 
+type CacheTraceCursorEntry = {
+  lastMessageFingerprint: string;
+  updatedAt: number;
+};
+
+type CacheTraceCursorFile = {
+  version: 1;
+  sessions: Record<string, CacheTraceCursorEntry>;
+};
+
 const writers = new Map<string, CacheTraceWriter>();
+const cursorFiles = new Map<string, CacheTraceCursorFile>();
 
 function sanitizeSessionIdForFileName(value: string): string {
   return value.replace(/[^a-zA-Z0-9._-]+/g, "_");
@@ -88,6 +105,9 @@ function resolveCacheTraceConfig(params: CacheTraceInit): CacheTraceConfig {
   const includeSystem = parseBooleanValue(env.OPENCLAW_CACHE_TRACE_SYSTEM) ?? config?.includeSystem;
   const perSessionFile =
     parseBooleanValue(env.OPENCLAW_CACHE_TRACE_PER_SESSION_FILE) ?? config?.perSessionFile;
+  const monitoringMode =
+    parseBooleanValue(env.OPENCLAW_CACHE_TRACE_MONITORING) ?? config?.monitoringMode;
+  const deltaOnly = parseBooleanValue(env.OPENCLAW_CACHE_TRACE_DELTA) ?? config?.deltaOnly;
 
   const resolvedFilePath =
     perSessionFile && params.sessionId
@@ -104,11 +124,66 @@ function resolveCacheTraceConfig(params: CacheTraceInit): CacheTraceConfig {
     includePrompt: includePrompt ?? true,
     includeSystem: includeSystem ?? true,
     perSessionFile: perSessionFile ?? false,
+    monitoringMode: monitoringMode ?? false,
+    deltaOnly: deltaOnly ?? false,
   };
 }
 
 function getWriter(filePath: string): CacheTraceWriter {
   return getQueuedFileWriter(writers, filePath);
+}
+
+function resolveCursorFilePath(traceFilePath: string): string {
+  const parsed = path.parse(traceFilePath);
+  return path.join(parsed.dir, `${parsed.name}-cursor.json`);
+}
+
+function loadCursorFile(cursorFilePath: string): CacheTraceCursorFile {
+  const cached = cursorFiles.get(cursorFilePath);
+  if (cached) {
+    return cached;
+  }
+
+  let loaded: CacheTraceCursorFile = {
+    version: 1,
+    sessions: {},
+  };
+  try {
+    if (fs.existsSync(cursorFilePath)) {
+      const raw = fs.readFileSync(cursorFilePath, "utf8");
+      const parsed = JSON.parse(raw) as Partial<CacheTraceCursorFile>;
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        parsed.sessions &&
+        typeof parsed.sessions === "object"
+      ) {
+        loaded = {
+          version: 1,
+          sessions: parsed.sessions,
+        };
+      }
+    }
+  } catch {
+    loaded = {
+      version: 1,
+      sessions: {},
+    };
+  }
+
+  cursorFiles.set(cursorFilePath, loaded);
+  return loaded;
+}
+
+function persistCursorFile(cursorFilePath: string, cursorFile: CacheTraceCursorFile): void {
+  try {
+    fs.mkdirSync(path.dirname(cursorFilePath), { recursive: true });
+    const tempPath = `${cursorFilePath}.tmp`;
+    fs.writeFileSync(tempPath, `${safeJsonStringify(cursorFile) ?? "{}"}\n`, "utf8");
+    fs.renameSync(tempPath, cursorFilePath);
+  } catch {
+    // Best-effort persistence; tracing should never fail the run.
+  }
 }
 
 function stableStringify(value: unknown): string {
@@ -206,6 +281,10 @@ function sanitizeTraceMessage(message: AgentMessage): AgentMessage {
   return sanitized;
 }
 
+function resolveCursorKey(params: CacheTraceInit): string {
+  return params.sessionKey || params.sessionId || params.runId || "global";
+}
+
 export function createCacheTrace(params: CacheTraceInit): CacheTrace | null {
   const cfg = resolveCacheTraceConfig(params);
   if (!cfg.enabled) {
@@ -213,6 +292,9 @@ export function createCacheTrace(params: CacheTraceInit): CacheTrace | null {
   }
 
   const writer = params.writer ?? getWriter(cfg.filePath);
+  const cursorFilePath = resolveCursorFilePath(cfg.filePath);
+  const cursorKey = resolveCursorKey(params);
+  const cursorFile = cfg.monitoringMode && cfg.deltaOnly ? loadCursorFile(cursorFilePath) : null;
   let seq = 0;
 
   const base: Omit<CacheTraceEvent, "seq" | "stage"> = {
@@ -221,6 +303,10 @@ export function createCacheTrace(params: CacheTraceInit): CacheTrace | null {
   };
 
   const recordStage: CacheTrace["recordStage"] = (stage, payload = {}) => {
+    if (cfg.monitoringMode && stage !== "session:after") {
+      return;
+    }
+
     const event: CacheTraceEvent = {
       ...base,
       seq: (seq += 1),
@@ -244,12 +330,38 @@ export function createCacheTrace(params: CacheTraceInit): CacheTrace | null {
 
     const messages = payload.messages;
     if (Array.isArray(messages)) {
-      const summary = summarizeMessages(messages);
+      let selectedMessages = messages;
+      if (cfg.monitoringMode && cfg.deltaOnly && stage === "session:after") {
+        const allSummary = summarizeMessages(messages);
+        event.totalMessageCount = allSummary.messageCount;
+
+        const previousFingerprint = cursorFile?.sessions[cursorKey]?.lastMessageFingerprint;
+        if (previousFingerprint) {
+          event.deltaFromFingerprint = previousFingerprint;
+          const lastSeenIndex = allSummary.messageFingerprints.lastIndexOf(previousFingerprint);
+          if (lastSeenIndex >= 0) {
+            selectedMessages = messages.slice(lastSeenIndex + 1);
+          } else {
+            event.deltaReset = true;
+          }
+        }
+
+        const latestFingerprint = allSummary.messageFingerprints.at(-1);
+        if (cursorFile && latestFingerprint) {
+          cursorFile.sessions[cursorKey] = {
+            lastMessageFingerprint: latestFingerprint,
+            updatedAt: Date.now(),
+          };
+          persistCursorFile(cursorFilePath, cursorFile);
+        }
+      }
+
+      const summary = summarizeMessages(selectedMessages);
       event.messageCount = summary.messageCount;
       event.messageRoles = summary.messageRoles;
       event.messageFingerprints = summary.messageFingerprints;
       if (cfg.includeMessages) {
-        event.messages = messages.map((msg) => sanitizeTraceMessage(msg));
+        event.messages = selectedMessages.map((msg) => sanitizeTraceMessage(msg));
       }
     }
 
@@ -268,6 +380,10 @@ export function createCacheTrace(params: CacheTraceInit): CacheTrace | null {
   };
 
   const wrapStreamFn: CacheTrace["wrapStreamFn"] = (streamFn) => {
+    if (cfg.monitoringMode) {
+      return streamFn;
+    }
+
     const wrapped: StreamFn = (model, context, options) => {
       recordStage("stream:context", {
         model: selectTraceModel(model),

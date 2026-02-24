@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { OpenClawConfig } from "../config/config.js";
 import { resolveUserPath } from "../utils.js";
@@ -139,6 +142,115 @@ describe("createCacheTrace", () => {
       maxTokens: 200,
       cost: { input: 1, output: 2 },
     });
+  });
+
+  it("emits only session:after events in monitoring mode", () => {
+    const lines: string[] = [];
+    const trace = createCacheTrace({
+      cfg: {
+        diagnostics: {
+          cacheTrace: {
+            enabled: true,
+            monitoringMode: true,
+          },
+        },
+      },
+      env: {},
+      writer: {
+        filePath: "memory",
+        write: (line) => lines.push(line),
+      },
+    });
+
+    trace?.recordStage("session:loaded", { messages: [] });
+    trace?.recordStage("session:after", {
+      messages: [{ role: "assistant", content: [{ type: "text", text: "done" }] } as never],
+    });
+
+    expect(lines.length).toBe(1);
+    const event = JSON.parse(lines[0]?.trim() ?? "{}") as Record<string, unknown>;
+    expect(event.stage).toBe("session:after");
+  });
+
+  it("emits only new messages in monitoring delta mode", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cache-trace-delta-"));
+    const filePath = path.join(tempDir, "trace.jsonl");
+
+    try {
+      const firstLines: string[] = [];
+      const firstTrace = createCacheTrace({
+        cfg: {
+          diagnostics: {
+            cacheTrace: {
+              enabled: true,
+              filePath,
+              monitoringMode: true,
+              deltaOnly: true,
+              includeMessages: true,
+            },
+          },
+        },
+        env: {},
+        sessionKey: "session:test",
+        writer: {
+          filePath: "memory",
+          write: (line) => firstLines.push(line),
+        },
+      });
+
+      firstTrace?.recordStage("session:after", {
+        messages: [
+          { role: "user", content: [{ type: "text", text: "first" }] } as never,
+          { role: "assistant", content: [{ type: "text", text: "reply-1" }] } as never,
+        ],
+      });
+
+      const firstEvent = JSON.parse(firstLines[0]?.trim() ?? "{}") as Record<string, unknown>;
+      expect(firstEvent.messageCount).toBe(2);
+      expect(firstEvent.totalMessageCount).toBe(2);
+
+      const secondLines: string[] = [];
+      const secondTrace = createCacheTrace({
+        cfg: {
+          diagnostics: {
+            cacheTrace: {
+              enabled: true,
+              filePath,
+              monitoringMode: true,
+              deltaOnly: true,
+              includeMessages: true,
+            },
+          },
+        },
+        env: {},
+        sessionKey: "session:test",
+        writer: {
+          filePath: "memory",
+          write: (line) => secondLines.push(line),
+        },
+      });
+
+      secondTrace?.recordStage("session:after", {
+        messages: [
+          { role: "user", content: [{ type: "text", text: "first" }] } as never,
+          { role: "assistant", content: [{ type: "text", text: "reply-1" }] } as never,
+          { role: "user", content: [{ type: "text", text: "second" }] } as never,
+          { role: "assistant", content: [{ type: "text", text: "reply-2" }] } as never,
+        ],
+      });
+
+      const secondEvent = JSON.parse(secondLines[0]?.trim() ?? "{}") as Record<string, unknown>;
+      expect(secondEvent.messageCount).toBe(2);
+      expect(secondEvent.totalMessageCount).toBe(4);
+      expect(secondEvent.messageRoles).toEqual(["user", "assistant"]);
+      expect(secondEvent.deltaFromFingerprint).toBe(
+        (firstEvent.messageFingerprints as string[] | undefined)?.at(-1),
+      );
+      expect(secondEvent.deltaReset).toBeUndefined();
+      expect((secondEvent.messages as Array<Record<string, unknown>> | undefined)?.length).toBe(2);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 
   it("respects env overrides for enablement", () => {

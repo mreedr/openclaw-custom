@@ -393,6 +393,10 @@ export const FIELD_HELP: Record<string, string> = {
   "diagnostics.cacheTrace.includeSystem": "Include system prompt in trace output (default: true).",
   "diagnostics.cacheTrace.perSessionFile":
     "Write cache traces to per-session files like <sessionId>-cache-trace.jsonl (default: false).",
+  "diagnostics.cacheTrace.monitoringMode":
+    "Monitoring mode: emit only session:after entries so each run logs one compact record (default: false).",
+  "diagnostics.cacheTrace.deltaOnly":
+    "When monitoringMode is true, emit only new messages since the previous run using persisted cursor state (default: false).",
   "diagnostics.reasoningTrace.enabled":
     "Log streamed reasoning/thinking blocks for embedded agent runs (default: false).",
   "diagnostics.reasoningTrace.filePath":
